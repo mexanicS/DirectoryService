@@ -1,11 +1,31 @@
-﻿using FileService.Infrastructure.Postgres;
+﻿using FileService.Core;
+using FileService.Core.Authentication;
+using FileService.Infrastructure.Postgres;
 using FileService.Infrastructure.S3;
+using FileService.Web.Authentication;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 
+// Точка сборки приложения: сначала регистрируем классы в DI, затем собираем HTTP-конвейер.
+// Core описывает сценарии и интерфейсы, Web связывает их с ASP.NET и инфраструктурными реализациями.
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+
+// Регистрируем стандартные службы аутентификации.
+// Сам вызов ещё не настраивает проверку JWT: issuer, audience и конкретная схема пока не заданы.
+builder.Services.AddAuthentication();
+
+// Подключаем фабрику запроса, обработчики, общую FilePolicy и TimeProvider из Core.
+builder.Services.AddFileApplication();
+
+// Разрешаем HttpCurrentUser получать HttpContext текущего запроса вне controller-а.
+// Scoped-адаптер реализует интерфейс Core; сам Core от ASP.NET не зависит.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
+
+// Репозиторий metadata и Unit of Work используют Postgres и один scoped DbContext.
+// Существующий provider из FS-2 отдельно регистрирует IObjectStorage для presigned URL.
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddS3Storage(builder.Configuration);
 builder.Services.AddHealthChecks().AddDbContextCheck<FileServiceDbContext>("postgres", tags: ["ready"]);
@@ -34,8 +54,13 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+// Порядок важен: аутентификация сначала заполняет HttpContext.User,
+// затем авторизация может проверять права. Без настроенной схемы подтверждённые claims сами не появятся.
+// В текущем файловом endpoint-е отсутствие пользователя обрабатывает ICurrentUser с ответом 401.
+app.UseAuthentication();
 app.UseAuthorization();
 
+// Подключаем маршруты controller-ов, в том числе новый POST /api/files/uploads.
 app.MapControllers();
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
@@ -7,12 +7,23 @@
     </PropertyGroup>
 
     <ItemGroup>
+
+      <!--
+      Contracts содержит DTO API, Domain — проверенные типы и правила файла.
+      Core связывает их в сценарий и при этом не ссылается на Web или конкретный Postgres/S3 provider.
+      -->
       <ProjectReference Include="..\FileService.Contracts\FileService.Contracts.csproj" />
       <ProjectReference Include="..\FileService.Domain\FileService.Domain.csproj" />
     </ItemGroup>
 
     <ItemGroup>
       <PackageReference Include="MexanicS.SharedCore" Version="0.1.0" />
+
+      <!--
+      Нужен для IServiceCollection и методов регистрации AddFileApplication.
+      Это базовые интерфейсы DI, поэтому ради регистрации обработчиков Core не требуется зависимость от ASP.NET.
+      -->
+      <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.8" />
     </ItemGroup>
 
     <ItemGroup>
