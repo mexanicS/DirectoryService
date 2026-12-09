@@ -21,6 +21,12 @@
 
     <ItemGroup>
       <ProjectReference Include="..\FileService.Core\FileService.Core.csproj" />
+
+      <!--
+      Ссылка позволяет проверять HttpCurrentUser из Web, создавая обычный DefaultHttpContext.
+      Сама ссылка на проект не запускает веб-сервер: эти unit-тесты работают с классами в памяти.
+      -->
+      <ProjectReference Include="..\FileService.Web\FileService.Web.csproj" />
       <ProjectReference Include="..\FileService.Domain\FileService.Domain.csproj" />
       <ProjectReference Include="..\FileService.Infrastructure.S3\FileService.Infrastructure.S3.csproj" />
     </ItemGroup>
