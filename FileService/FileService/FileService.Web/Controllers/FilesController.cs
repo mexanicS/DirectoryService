@@ -3,7 +3,6 @@ using FileService.Core.Files.InitiateUpload;
 using Microsoft.AspNetCore.Mvc;
 using Shared.Framework;
 using Shared.Framework.EndpointResults;
-using SharedKernel;
 
 namespace FileService.Web.Controllers;
 
@@ -39,18 +38,6 @@ public sealed class FilesController : ControllerBase
     {
         // Тонкий controller: вся регистрация, генерация ключа, presigning и сохранение находятся в Core.
         var result = await handler.Handle(request, cancellationToken);
-
-        // В SharedFramework 0.1.0 Authentication ошибочно превращается в 500.
-        // Для этого случая явно отдаём 401, используя тот же Envelope.Error, что и общая библиотека.
-        // Бизнес-логику сюда не переносим; обход нужен только для корректного HTTP-статуса.
-        if (result.IsFailure && result.Error.Type == ErrorType.AUTHENTICATION)
-        {
-            return Results.Json(
-                Envelope.Error(result.Error.ToErrors()), statusCode: StatusCodes.Status401Unauthorized);
-        }
-
-        // Остальные ответы обрабатывает стандартный EndpointResult: успех, validation, ошибки БД/provider-а.
-        // IResult — инструкция ASP.NET, как записать HTTP-ответ; это не сам DTO файла.
         return (EndpointResult<InitiateUploadResponse>)result;
     }
 }

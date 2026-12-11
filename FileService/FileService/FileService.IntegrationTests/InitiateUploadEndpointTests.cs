@@ -102,7 +102,6 @@ public class InitiateUploadEndpointTests(PostgresFixture fixture) : IClassFixtur
 
     /// <summary>
     /// Без тестового пользователя нужен 401 в общем envelope, без обращения к presigning и без новой строки в БД.
-    /// Эта проверка также защищает локальный обход неверного HTTP mapping общей библиотеки.
     /// </summary>
     [Fact]
     public async Task AnonymousRequest_ReturnsAuthenticationEnvelopeWithoutRegisteringAsset()

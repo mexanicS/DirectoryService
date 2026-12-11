@@ -51,8 +51,8 @@ authentication middleware, но конкретная схема ещё не за
 audience пока отсутствуют. Без аутентифицированных claims endpoint возвращает
 401 через Result/Error. Тестовая схема существует только в integration tests;
 подстановка пользователя через заголовки приложения не добавляется.
-В SharedFramework 0.1.0 Authentication ошибочно отображается в 500; controller
-для этого случая явно возвращает 401 с тем же общим Envelope.Error.
+В SharedFramework 0.1.1 стандартный EndpointResult возвращает для Authentication
+статус 401 и общий Envelope.Error.
 
 ## Общая проверка доступа
 

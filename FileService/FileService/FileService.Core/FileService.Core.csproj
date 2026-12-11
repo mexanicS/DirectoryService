@@ -17,7 +17,7 @@
     </ItemGroup>
 
     <ItemGroup>
-      <PackageReference Include="MexanicS.SharedCore" Version="0.1.0" />
+      <PackageReference Include="MexanicS.SharedCore" Version="0.1.1" />
 
       <!--
       Нужен для IServiceCollection и методов регистрации AddFileApplication.
