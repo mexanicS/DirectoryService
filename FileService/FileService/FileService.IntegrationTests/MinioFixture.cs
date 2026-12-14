@@ -11,6 +11,8 @@ namespace FileService.IntegrationTests;
 
 public class MinioFixture : IAsyncLifetime
 {
+    internal const string BrowserOrigin = "http://localhost:3000";
+
     private readonly IContainer _container;
 
     public MinioFixture()
@@ -34,6 +36,7 @@ public class MinioFixture : IAsyncLifetime
         _container = new ContainerBuilder("quay.io/minio/aistor/minio:latest")
             .WithEnvironment("MINIO_ROOT_USER", AccessKey)
             .WithEnvironment("MINIO_ROOT_PASSWORD", SecretKey)
+            .WithEnvironment("MINIO_API_CORS_ALLOW_ORIGIN", BrowserOrigin)
             .WithBindMount(licensePath, "/minio.license", AccessMode.ReadOnly)
             .WithPortBinding(9000, true)
             .WithCommand("minio", "server", "/data", "--console-address", ":9001", "--license", "/minio.license")

@@ -2,32 +2,31 @@ import { ApiError } from "./api-error";
 import { API_BASE_PATH } from "./config";
 import type { ApiEnvelope, ApiErrorDetail } from "./types";
 
-type GetOptions = {
+type RequestOptions = {
   signal?: AbortSignal;
+  accessToken?: string;
+};
+
+type GetOptions = RequestOptions & {
   query?: Record<string, string | number>;
 };
 
-async function get<T>(path: string, options: GetOptions = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit, accessToken?: string): Promise<T> {
   const endpoint = path.replace(/^\/+|\/+$/g, "");
-  const params = new URLSearchParams();
-
-  for (const [key, value] of Object.entries(options.query ?? {})) {
-    params.set(key, String(value));
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (accessToken) {
+    headers.set("Authorization", "Bearer " + accessToken);
   }
-
-  const query = params.size > 0 ? "?" + params.toString() : "";
-  const url = API_BASE_PATH + "/" + endpoint + query;
   let response: Response;
-
   try {
-    response = await fetch(url, {
-      method: "GET",
-      headers: { Accept: "application/json" },
+    response = await fetch(API_BASE_PATH + "/" + endpoint, {
+      ...init,
+      headers,
       cache: "no-store",
-      signal: options.signal,
     });
   } catch (error) {
-    if (options.signal?.aborted) throw error;
+    if (init.signal?.aborted) throw error;
     throw new ApiError("Не удалось связаться с сервером. Попробуйте ещё раз.", 0);
   }
 
@@ -36,7 +35,7 @@ async function get<T>(path: string, options: GetOptions = {}): Promise<T> {
   try {
     envelope = await response.json();
   } catch (error) {
-    if (options.signal?.aborted) throw error;
+    if (init.signal?.aborted) throw error;
     if (response.ok) {
       throw new ApiError("Сервер вернул некорректный ответ.", response.status);
     }
@@ -71,4 +70,34 @@ async function get<T>(path: string, options: GetOptions = {}): Promise<T> {
   return envelope.result;
 }
 
-export const httpClient = { get };
+function get<T>(path: string, options: GetOptions = {}): Promise<T> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(options.query ?? {})) {
+    params.set(key, String(value));
+  }
+
+  const endpoint = path.replace(/^\/+|\/+$/g, "");
+  const query = params.size > 0 ? "?" + params.toString() : "";
+  return request<T>(endpoint + query, {
+    method: "GET",
+    redirect: options.accessToken ? "error" : undefined,
+    signal: options.signal,
+  }, options.accessToken);
+}
+
+function post<T>(path: string, body: unknown, options: RequestOptions = {}): Promise<T> {
+  const headers = new Headers();
+  if (body !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  return request<T>(path, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    redirect: "error",
+    signal: options.signal,
+  }, options.accessToken);
+}
+
+export const httpClient = { get, post };

@@ -15,6 +15,7 @@ server {
 
     set $backend_upstream http://backend:${BACKEND_PORT};
     set $frontend_upstream http://frontend:${FRONTEND_PORT};
+    set $file_service_upstream http://file-service:8080;
     # Resolve optional services only when their routes are requested.
     set $grafana_upstream http://grafana:3000;
     set $prometheus_upstream http://prometheus:9090;
@@ -30,6 +31,15 @@ server {
 
     location = /api {
         proxy_pass $backend_upstream$request_uri;
+    }
+
+    # В File Service идут запросы API. PUT с байтами браузер отправляет напрямую в MinIO.
+    location = /api/files {
+        proxy_pass $file_service_upstream$request_uri;
+    }
+
+    location ^~ /api/files/ {
+        proxy_pass $file_service_upstream$request_uri;
     }
 
     location ^~ /api/ {

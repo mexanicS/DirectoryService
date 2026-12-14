@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useTodos } from "@/features/todo/model/useTodos";
+import { FileUploadForm } from "@/features/upload-file/ui/FileUploadForm";
 import { routes } from "@/shared/config/routes";
 import { Button } from "@/shared/ui/button";
 
@@ -38,6 +39,8 @@ export function TodoPlayground() {
             Добавьте задачу, отметьте выполненную или удалите её.
           </p>
         </header>
+
+        <FileUploadForm />
 
         <div className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-7">
           <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">

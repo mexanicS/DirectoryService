@@ -177,6 +177,9 @@ public class S3ObjectStorage(
         return await ExecuteAsync(
             async token =>
             {
+                // SDK подписывает URL локально. Проверяем доступ к bucket, чтобы при сбое не выдавать нерабочую ссылку.
+                await ProbeBucketAsync(token);
+
                 var expiresAt = timeProvider.GetUtcNow().UtcDateTime.Add(_options.PresignedUrlTtl);
                 var request = new GetPreSignedUrlRequest
                 {
@@ -192,6 +195,11 @@ public class S3ObjectStorage(
                 {
                     request.ContentType = contentType.Value;
                     headers.Add("Content-Type", contentType.Value);
+
+                    // Подписываем условие вместе с URL. MinIO разрешит PUT только пока ключ свободен.
+                    // Значение в ответе нужно браузеру для отправки того же заголовка.
+                    request.Headers["If-None-Match"] = "*";
+                    headers.Add("If-None-Match", "*");
                 }
 
                 var url = await presigner.GetPreSignedURLAsync(request).WaitAsync(token);
