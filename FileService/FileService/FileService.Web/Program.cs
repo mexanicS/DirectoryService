@@ -2,6 +2,7 @@
 using FileService.Core.Authentication;
 using FileService.Infrastructure.Postgres;
 using FileService.Infrastructure.S3;
+using FileService.Web;
 using FileService.Web.Authentication;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
@@ -10,11 +11,14 @@ using Microsoft.EntityFrameworkCore;
 // Core описывает сценарии и интерфейсы, Web связывает их с ASP.NET и инфраструктурными реализациями.
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+builder.Services.AddControllers().ConfigureApiBehaviorOptions(FileApiErrorResponses.ConfigureMvc);
 
-// Регистрируем стандартные службы аутентификации.
-// Сам вызов ещё не настраивает проверку JWT: issuer, audience и конкретная схема пока не заданы.
-builder.Services.AddAuthentication();
+// В Development проверяем подпись локальных JWT. Ключ берётся из User Secrets.
+var authentication = builder.Services.AddAuthentication();
+if (builder.Environment.IsDevelopment())
+{
+    authentication.AddJwtBearer();
+}
 
 // Подключаем фабрику запроса, обработчики, общую FilePolicy и TimeProvider из Core.
 builder.Services.AddFileApplication();
@@ -52,6 +56,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.UseWhen(context => context.Request.Path.StartsWithSegments("/api/files"), FileApiErrorResponses.Use);
 app.UseHttpsRedirection();
 
 // Порядок важен: аутентификация сначала заполняет HttpContext.User,

@@ -1,4 +1,5 @@
 ﻿using FileService.Core.ObjectStorage;
+using FileService.Domain.MediaAssets;
 using FileService.Domain.StorageReferences;
 using FileService.Infrastructure.S3;
 using Microsoft.Extensions.DependencyInjection;
@@ -75,6 +76,15 @@ public class S3AvailabilityTests
             var timedOut = await storage.GetMetadataAsync(key, default).WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(timedOut.IsFailure);
             Assert.Equal("storage.unavailable", timedOut.Error.Code);
+
+            var mime = MimeType.Create("text/plain").Value;
+            var upload = await storage.PresignPutAsync(key, mime, default);
+            Assert.True(upload.IsFailure);
+            Assert.Equal("storage.unavailable", upload.Error.Code);
+
+            var download = await storage.PresignGetAsync(key, default);
+            Assert.True(download.IsFailure);
+            Assert.Equal("storage.unavailable", download.Error.Code);
 
             using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

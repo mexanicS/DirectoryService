@@ -1,4 +1,6 @@
 ﻿using FileService.Core.Files;
+using FileService.Core.Files.CompleteUpload;
+using FileService.Core.Files.GetFile;
 using FileService.Core.Files.InitiateUpload;
 using FileService.Domain.MediaAssets;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +30,8 @@ public static class Inject
         // Сценарии используют scoped-репозиторий и DbContext, поэтому обработчики тоже создаются в этом scope.
         services.AddScoped<UploadRequestFactory>();
         services.AddScoped<InitiateUploadHandler>();
+        services.AddScoped<CompleteUploadHandler>();
+        services.AddScoped<GetFileHandler>();
         services.AddScoped<GetOwnedMediaAssetHandler>();
 
         return services;

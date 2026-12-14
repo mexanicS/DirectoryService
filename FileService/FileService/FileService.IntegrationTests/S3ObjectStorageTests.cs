@@ -35,13 +35,8 @@ public class S3ObjectStorageTests(MinioFixture fixture) : IClassFixture<MinioFix
         var expiresSeconds = int.Parse(expiresPart.Split('=')[1], CultureInfo.InvariantCulture);
         Assert.InRange(expiresSeconds, 898, 900);
         Assert.Equal(DateTimeKind.Utc, upload.Value.ExpiresAtUtc.Kind);
-        using var content = new ByteArrayContent(bytes);
-        foreach (var header in upload.Value.RequiredHeaders)
-        {
-            content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-        }
-
-        using var uploadResponse = await http.PutAsync(upload.Value.Url, content);
+        using var put = CreatePutRequest(upload.Value, bytes);
+        using var uploadResponse = await http.SendAsync(put);
         uploadResponse.EnsureSuccessStatusCode();
         var metadata = await storage.GetMetadataAsync(key, default);
         Assert.True(metadata.IsSuccess);
@@ -73,18 +68,71 @@ public class S3ObjectStorageTests(MinioFixture fixture) : IClassFixture<MinioFix
         var upload = await storage.PresignPutAsync(key, MimeType.Create("text/plain").Value, default);
         Assert.True(upload.IsSuccess);
         using var http = new HttpClient();
-        using var content = new ByteArrayContent([1, 2, 3]);
-        if (contentType is not null)
-        {
-            content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
-        }
+        using var put = CreatePutRequest(upload.Value, [1, 2, 3]);
+        put.Content!.Headers.ContentType = contentType is null ? null : new MediaTypeHeaderValue(contentType);
 
-        using var response = await http.PutAsync(upload.Value.Url, content);
+        using var response = await http.SendAsync(put);
 
         Assert.Equal(expectedStatus, response.StatusCode);
         var metadata = await storage.GetMetadataAsync(key, default);
         Assert.True(metadata.IsFailure);
         Assert.Equal("storage.object.not_found", metadata.Error.Code);
+    }
+
+    [Fact]
+    public async Task PresignedPut_AllowsCorsPreflightAndKeepsOriginalBytesAfterSecondPut()
+    {
+        using var services = fixture.CreateServices(fixture.CreateOptions());
+        var storage = services.GetRequiredService<IObjectStorage>();
+        Assert.True((await storage.EnsureBucketAsync(default)).IsSuccess);
+        var key = StorageKeyGenerator.CreateOriginal(MediaAssetId.New()).Value;
+        var upload = await storage.PresignPutAsync(key, MimeType.Create("text/plain").Value, default);
+        Assert.True(upload.IsSuccess);
+        Assert.Equal("*", upload.Value.RequiredHeaders["If-None-Match"]);
+
+        // Заголовок должен входить в подпись, иначе клиент сможет снять условие записи.
+        var query = upload.Value.Url.Query.Split('&');
+        var signedHeaders = Uri.UnescapeDataString(Assert.Single(
+            query, part => part.StartsWith("X-Amz-SignedHeaders=", StringComparison.Ordinal)));
+        Assert.Contains("if-none-match", signedHeaders[(signedHeaders.IndexOf('=') + 1)..].Split(';'));
+
+        using var http = new HttpClient();
+        using var preflight = new HttpRequestMessage(HttpMethod.Options, upload.Value.Url);
+        preflight.Headers.Add("Origin", MinioFixture.BrowserOrigin);
+        preflight.Headers.Add("Access-Control-Request-Method", "PUT");
+        preflight.Headers.Add("Access-Control-Request-Headers", "content-type,if-none-match");
+        using var preflightResponse = await http.SendAsync(preflight);
+        Assert.True(preflightResponse.IsSuccessStatusCode);
+        Assert.Equal(
+            MinioFixture.BrowserOrigin,
+            Assert.Single(preflightResponse.Headers.GetValues("Access-Control-Allow-Origin")));
+        var methods = CorsValues(preflightResponse, "Access-Control-Allow-Methods");
+        var headers = CorsValues(preflightResponse, "Access-Control-Allow-Headers");
+        Assert.True(methods.Contains("PUT") || methods.Contains("*"));
+        Assert.True(headers.Contains("*") || (headers.Contains("content-type") && headers.Contains("if-none-match")));
+
+        byte[] original = [1, 2, 3];
+        using var first = CreatePutRequest(upload.Value, original);
+        first.Headers.Add("Origin", MinioFixture.BrowserOrigin);
+        using var firstResponse = await http.SendAsync(first);
+        Assert.True(firstResponse.IsSuccessStatusCode);
+
+        using var repeat = CreatePutRequest(upload.Value, [9, 8, 7]);
+        repeat.Headers.Add("Origin", MinioFixture.BrowserOrigin);
+        using var repeatedResponse = await http.SendAsync(repeat);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, repeatedResponse.StatusCode);
+        Assert.Equal(
+            MinioFixture.BrowserOrigin,
+            Assert.Single(repeatedResponse.Headers.GetValues("Access-Control-Allow-Origin")));
+
+        using var withoutCondition = CreatePutRequest(upload.Value, [5, 6, 7]);
+        withoutCondition.Headers.Remove("If-None-Match");
+        using var unsignedResponse = await http.SendAsync(withoutCondition);
+        Assert.True(unsignedResponse.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden);
+
+        var download = await storage.PresignGetAsync(key, default);
+        Assert.True(download.IsSuccess);
+        Assert.Equal(original, await http.GetByteArrayAsync(download.Value.Url));
     }
 
     [Fact]
@@ -101,10 +149,10 @@ public class S3ObjectStorageTests(MinioFixture fixture) : IClassFixture<MinioFix
             Path = upload.Value.Url.AbsolutePath + "-another-object",
         };
         using var http = new HttpClient();
-        using var content = new ByteArrayContent([1, 2, 3]);
-        content.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+        using var put = CreatePutRequest(upload.Value, [1, 2, 3]);
+        put.RequestUri = changedUrl.Uri;
 
-        using var response = await http.PutAsync(changedUrl.Uri, content);
+        using var response = await http.SendAsync(put);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
@@ -122,10 +170,12 @@ public class S3ObjectStorageTests(MinioFixture fixture) : IClassFixture<MinioFix
         var bytes = Encoding.UTF8.GetBytes("A short-lived signed URL");
         var upload = await storage.PresignPutAsync(key, mime, default);
         Assert.True(upload.IsSuccess);
+        var emptyKey = StorageKeyGenerator.CreateOriginal(MediaAssetId.New()).Value;
+        var unusedUpload = await storage.PresignPutAsync(emptyKey, mime, default);
+        Assert.True(unusedUpload.IsSuccess);
         using var http = new HttpClient();
-        using var content = new ByteArrayContent(bytes);
-        content.Headers.ContentType = new MediaTypeHeaderValue(mime.Value);
-        using var uploaded = await http.PutAsync(upload.Value.Url, content);
+        using var put = CreatePutRequest(upload.Value, bytes);
+        using var uploaded = await http.SendAsync(put);
         uploaded.EnsureSuccessStatusCode();
         var download = await storage.PresignGetAsync(key, default);
         Assert.True(download.IsSuccess);
@@ -138,12 +188,14 @@ public class S3ObjectStorageTests(MinioFixture fixture) : IClassFixture<MinioFix
             await Task.Delay(delay);
         }
 
-        using var expiredContent = new ByteArrayContent([1, 2, 3]);
-        expiredContent.Headers.ContentType = new MediaTypeHeaderValue(mime.Value);
-        using var expiredUpload = await http.PutAsync(upload.Value.Url, expiredContent);
+        using var expiredPut = CreatePutRequest(unusedUpload.Value, [1, 2, 3]);
+        using var expiredUpload = await http.SendAsync(expiredPut);
         using var expiredDownload = await http.GetAsync(download.Value.Url);
         Assert.Equal(HttpStatusCode.Forbidden, expiredUpload.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, expiredDownload.StatusCode);
+        var absent = await storage.GetMetadataAsync(emptyKey, default);
+        Assert.True(absent.IsFailure);
+        Assert.Equal("storage.object.not_found", absent.Error.Code);
         var metadata = await storage.GetMetadataAsync(key, default);
         Assert.True(metadata.IsSuccess);
         Assert.Equal(bytes.LongLength, metadata.Value.Size);
@@ -239,5 +291,29 @@ public class S3ObjectStorageTests(MinioFixture fixture) : IClassFixture<MinioFix
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => storage.PresignGetAsync(key, token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => storage.GetMetadataAsync(key, token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => storage.DeleteAsync(key, token));
+    }
+
+    private static HashSet<string> CorsValues(HttpResponseMessage response, string name) =>
+        response.Headers.GetValues(name)
+            .SelectMany(value => value.Split(',', StringSplitOptions.TrimEntries))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static HttpRequestMessage CreatePutRequest(PresignedRequest upload, byte[] bytes)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, upload.Url)
+        {
+            Content = new ByteArrayContent(bytes),
+        };
+
+        // HttpClient хранит Content-Type у тела, а If-None-Match у самого запроса.
+        foreach (var (name, value) in upload.RequiredHeaders)
+        {
+            if (!request.Headers.TryAddWithoutValidation(name, value))
+            {
+                request.Content.Headers.Add(name, value);
+            }
+        }
+
+        return request;
     }
 }

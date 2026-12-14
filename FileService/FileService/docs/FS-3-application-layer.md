@@ -1,7 +1,8 @@
 ﻿# FS-3: application-слой, инициация и владелец
 
-Реализован общий application-слой для следующих пунктов upload flow.
+Здесь описаны инициация загрузки и общий application-слой доступа к файлу.
 HTTP-контракт описан в [FS-3-simple-upload-api.md](FS-3-simple-upload-api.md).
+Сквозной сценарий описан в [отчёте FS-3](FS-3-report.md).
 
 ## Инициация загрузки
 
@@ -27,9 +28,7 @@ HTTP-контракт описан в [FS-3-simple-upload-api.md](FS-3-simple-up
 `AddFileApplication` регистрирует FilePolicy.Default и TimeProvider.System
 через TryAdd, позволяя хосту предоставить свою политику и часы.
 
-Controller принимает только application/json; multipart и бинарное тело
-не поддерживаются. Загрузка байтов напрямую в storage и completion относятся
-к следующим пунктам.
+Контроллер принимает JSON с заявкой на загрузку. После регистрации браузер отправляет файл напрямую в storage и вызывает completion.
 
 ## Текущий пользователь
 
@@ -45,18 +44,15 @@ Controller принимает только application/json; multipart и бин
 `file.authentication.required`; отсутствие валидного, однозначного ID —
 `file.identity.invalid`. Заголовки, body и query string не служат источником автора.
 
-Адаптер использует уже аутентифицированный HttpContext.User и сам не
-валидирует JWT или другие credentials. В Web подключён стандартный
-authentication middleware, но конкретная схема ещё не задана: issuer и
-audience пока отсутствуют. Без аутентифицированных claims endpoint возвращает
-401 через Result/Error. Тестовая схема существует только в integration tests;
-подстановка пользователя через заголовки приложения не добавляется.
+Адаптер читает уже аутентифицированный `HttpContext.User`. В Development
+JWT проверяет стандартная схема JwtBearer с локальными issuer и audience.
+Ключ подписи загружается из .NET User Secrets. Тестовая схема существует в integration tests.
 В SharedFramework 0.1.1 стандартный EndpointResult возвращает для Authentication
 статус 401 и общий Envelope.Error.
 
 ## Общая проверка доступа
 
-`GetOwnedMediaAssetHandler` используется будущими completion и GET.
+`GetOwnedMediaAssetHandler` используется в completion и GET.
 Он проверяет текущего пользователя и ID файла, затем передаёт репозиторию
 типизированные MediaAssetId и UploaderId.
 
@@ -65,9 +61,9 @@ audience пока отсутствуют. Без аутентифицирова�
 возвращают одну ошибку `file.not_found` с одинаковым сообщением.
 Загруженный агрегат отслеживается EF и включает StorageReference.
 
-Проверки допустимого статуса, чтение metadata из storage и выдача GET URL
-добавляются в соответствующих следующих пунктах. У общего обработчика
-доступа нет зависимости от storage provider-а.
+Ответственность этого обработчика ограничена доступом к данным файла.
+`CompleteUploadHandler` проверяет статус и читает метаданные объекта.
+`GetFileHandler` проверяет готовность и выдаёт временный GET URL.
 
 ## Репозиторий и сохранение
 

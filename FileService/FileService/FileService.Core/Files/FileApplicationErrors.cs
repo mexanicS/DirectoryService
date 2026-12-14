@@ -28,6 +28,18 @@ public static class FileApplicationErrors
         Error.NotFound("file.not_found", "Файл не найден.");
 
     /// <summary>
+    /// Запись файла существует, но по её ключу пока нет объекта в хранилище.
+    /// </summary>
+    public static Error UploadNotFound() =>
+        Error.Conflict("file.upload.not_found", "Загруженный объект не найден в хранилище.");
+
+    /// <summary>
+    /// Файл принадлежит пользователю, но скачивание доступно только после подтверждения загрузки.
+    /// </summary>
+    public static Error NotReady() =>
+        Error.Conflict("file.not_ready", "Файл ещё не готов к скачиванию.");
+
+    /// <summary>
     /// Другой запрос уже изменил Version агрегата. Старые изменения нельзя молча записать поверх новых.
     /// </summary>
     public static Error ConcurrentUpdate() =>

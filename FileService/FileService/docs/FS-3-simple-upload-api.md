@@ -1,7 +1,6 @@
 ﻿# FS-3: контракт простой загрузки файла
 
-Статус: DTO и HTTP-контракт зафиксированы; POST /api/files/uploads реализован.
-Completion, получение файла и полный HTTP mapping ошибок остаются следующими пунктами.
+Реализованы инициация, подтверждение и выдача файла. Устройство сценария и проверенные случаи описаны в [отчёте FS-3](FS-3-report.md).
 Описание реализации: [application-слой и инициация](FS-3-application-layer.md).
 
 Контракты находятся в `FileService.Contracts/Files`, namespace
@@ -83,7 +82,8 @@ Body: `InitiateUploadRequest`. Успех: HTTP 200,
     "method": "PUT",
     "expiresAtUtc": "2026-12-02T10:15:00Z",
     "requiredHeaders": {
-      "Content-Type": "image/png"
+      "Content-Type": "image/png",
+      "If-None-Match": "*"
     }
   }
 }
@@ -92,10 +92,15 @@ Body: `InitiateUploadRequest`. Успех: HTTP 200,
 Ссылка в примере условная. `requiredHeaders` — полный набор headers, который
 нужно скопировать из ответа, включая дополнительные headers, если provider
 их потребует. Клиент не составляет этот набор самостоятельно.
+S3-провайдер включает в подпись `If-None-Match: *`. Первый PUT создаёт объект,
+а следующий PUT на занятый ключ возвращает `412 Precondition Failed`. Хранилище
+сохраняет байты первой записи.
 
 Ответ возвращается после сохранения asset-а и зарезервированного ключа.
 Состояние — `UPLOADING`: `CreateForUpload → BeginUpload`.
 `AWAITING_UPLOAD` — внутреннее состояние до резервирования ключа.
+Перед выдачей подписи провайдер проверяет доступность бакета. При недоступности
+хранилища инициация возвращает `503 storage.unavailable` без регистрации asset-а.
 
 Клиент выполняет запрос с `upload.method`, неизменённым `upload.url`,
 `upload.requiredHeaders` и исходным File/Blob как body. FormData, base64 и
@@ -105,6 +110,19 @@ JSON-обёртка для байтов не используются. Авто�
 TTL задаётся сервером. Если PUT-ссылка истекла до успешной загрузки, клиент
 начинает новый flow с новым fileId и ключом. Endpoint продления ссылки или
 смены ключа клиентом не предусмотрен.
+
+На локальном Compose-стенде nginx направляет `/api/files` и вложенные пути
+в File Service. `S3_PUBLIC_ENDPOINT` задаёт адрес MinIO для браузера, например
+`http://localhost:19000`. Если открываете приложение с другого origin, укажите
+его в `MINIO_API_CORS_ALLOW_ORIGIN` и пересоздайте контейнер MinIO.
+При отдельном bucket CORS разрешите `PUT` с `Content-Type` и `If-None-Match`:
+правила bucket имеют приоритет над глобальной настройкой.
+
+Форма находится на `/playground`. В DevTools → Network у запроса регистрации
+`POST /api/files/uploads` тело JSON, а `OPTIONS` и `PUT` идут на публичный
+origin MinIO. В Development форма принимает локальный JWT File Service
+и передаёт его в запросах к API. После `READY` кнопка скачивания запрашивает
+свежий GET URL. Для интеграционных тестов предусмотрена отдельная тестовая схема.
 
 ## POST /api/files/{fileId}/complete
 
@@ -174,8 +192,9 @@ asset остаётся `UPLOADING`. Повторный completion для `READY`
 }
 ```
 
-Для каждого успешного запроса создаётся свежая GET-ссылка. Она не сохраняется
-в БД. Для неготового asset-а возвращается ошибка, а не DTO с URL.
+Для каждого успешного запроса создаётся свежая GET-ссылка. Ответ содержит
+`Cache-Control: no-store`. В БД хранятся ключ и подтверждённые метаданные.
+Для неготового asset-а возвращается `409 file.not_ready`.
 
 ## Статусы и ошибки
 
@@ -185,15 +204,21 @@ UPLOADED (3), READY (4), FAILED (5), DELETED (6).
 
 | Сценарий | HTTP | Код |
 |---|---:|---|
+| Битый JSON, пустое тело или ошибка проверки DTO | 400 | file.request.invalid |
 | Невалидные поля, enum, привязка или политика | 400 | Доменный код валидации FS-1 |
 | Размер не совпадает | 400 | file.size_mismatch |
 | MIME не совпадает | 400 | file.mime_mismatch |
 | Нет аутентификации | 401 | Код общего auth envelope |
 | Asset отсутствует, чужой или удалён | 404 | file.not_found |
+| Маршрут не найден, включая ID неверного формата | 404 | file.route.not_found |
+| Метод не поддерживается маршрутом | 405 | file.method.not_allowed |
 | Объект не загружен | 409 | file.upload.not_found |
 | Completion в недопустимом статусе или повторный completion | 409 | file.invalid_transition |
 | Конкурентное изменение | 409 | file.concurrent_update |
 | GET для неготового asset-а | 409 | file.not_ready |
+| Слишком большое тело запроса к File Service | 413 | file.request.too_large |
+| Неподдерживаемый Content-Type тела запроса | 415 | file.request.unsupported_media_type |
+| Неожиданная ошибка приложения | 500 | file.internal_error |
 | Storage недоступен | 503 | storage.unavailable |
 
 Наблюдаемое поведение для чужого, удалённого и отсутствующего asset-а одинаковое;
@@ -201,6 +226,11 @@ UPLOADED (3), READY (4), FAILED (5), DELETED (6).
 presigned URL. Ошибки provider-а преобразуются в Result/Error без выдачи
 внутреннего storage key клиенту.
 
-Это целевой HTTP mapping. В следующих пунктах нужно подключить его к общему
-envelope: в текущем домене `file.invalid_transition` имеет тип Validation,
-а `storage.unavailable` — Failure. Само добавление Contracts этого не меняет.
+Ошибки чтения тела и проверки DTO содержат сообщения и путь поля, если MVC
+его определил. Ошибки маршрутизации и неожиданные сбои в `/api/files`
+используют тот же envelope. Ответы MinIO и инфраструктуры перед File Service
+формируются соответствующими компонентами.
+
+Контроллер сохраняет общий envelope для результатов обработчиков. Он возвращает
+409 для `file.invalid_transition` и 503 для `storage.unavailable`,
+остальные статусы определяются типом `Error` в SharedFramework.
